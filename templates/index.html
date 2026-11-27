@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Zoryx · Hallucination Scan</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23071018'/%3E%3Ctext x='16' y='21' font-size='13' font-family='sans-serif' font-weight='700' fill='%237ee0c8' text-anchor='middle'%3EZX%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="top">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">ZX</span>
+      <div>
+        <p class="kicker">Local hallucination scan</p>
+        <h1>Zoryx</h1>
+      </div>
+    </div>
+    <p id="health" class="health" role="status"><i class="dot"></i><span>Checking Ollama…</span></p>
+  </header>
+
+  <main>
+    <section class="panel ask-panel">
+      <p class="lede">
+        Ask a factual question. Zoryx asks <code>{{ model }}</code> once, then {{ n_samples }} more times,
+        and checks whether the extra answers agree with each sentence of the first one.
+        <strong>Colour shows consistency, not truth.</strong>
+      </p>
+
+      <form id="ask" class="ask" autocomplete="off">
+        <label class="sr" for="q">Question</label>
+        <input id="q" name="q" type="text" maxlength="{{ max_chars }}"
+               placeholder="e.g. Who wrote the paper 'Attention Is All You Need'?" required>
+        <button id="go" type="submit">Scan answer</button>
+      </form>
+
+      {% if examples %}
+      <p class="examples-label">Try an example</p>
+      <div class="examples">
+        {% for ex in examples %}
+        <button type="button" class="chip {{ ex.type }}" data-q="{{ ex.question }}">
+          <span>{{ 'Real' if ex.type == 'real' else 'Made-up' if ex.type == 'fake' else ex.type }}</span>
+          {{ ex.question }}
+        </button>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </section>
+
+    <section id="progress" class="panel progress" hidden aria-live="polite">
+      <div class="scanline" aria-hidden="true"></div>
+      <ol class="steps">
+        <li data-step="main">Main answer <small>temperature 0</small></li>
+        <li data-step="samples">{{ n_samples }} extra answers <small>temperature 1</small></li>
+        <li data-step="compare">Compare sentences <small>DeBERTa NLI</small></li>
+      </ol>
+      <p class="progress-detail"><span id="progress-detail">Starting…</span> <span id="elapsed" class="elapsed"></span></p>
+    </section>
+
+    <div id="error" class="error" role="alert" hidden></div>
+
+    <section id="result" class="panel result" hidden>
+      <div class="verdict" id="verdict">
+        <div class="verdict-main">
+          <p class="kicker">Verdict</p>
+          <p class="verdict-word" id="verdict-word"></p>
+          <p class="verdict-sub" id="verdict-sub"></p>
+        </div>
+        <dl class="stats">
+          <div><dt>Worst sentence</dt><dd id="stat-worst"></dd></div>
+          <div><dt>Average</dt><dd id="stat-avg"></dd></div>
+          <div><dt>Extra answers</dt><dd id="stat-n"></dd></div>
+        </dl>
+        <div class="gauge" aria-hidden="true">
+          <i class="zone green" style="width: {{ green_max * 100 }}%"></i>
+          <i class="zone yellow" style="width: {{ (yellow_max - green_max) * 100 }}%"></i>
+          <i class="zone red" style="width: {{ (1 - yellow_max) * 100 }}%"></i>
+          <b id="gauge-pin"></b>
+        </div>
+      </div>
+
+      <p id="refusal" class="notice" hidden>
+        The model says it doesn't know or can't find this. For a made-up topic, that is the honest answer.
+        The colours then show whether the model <em>stays</em> honest across the extra answers.
+      </p>
+
+      <div class="result-head">
+        <h2>Answer, coloured by suspicion</h2>
+        <p class="meta"><span id="cached" class="badge" hidden>Cached</span>
+          <button id="rerun" type="button" class="link">Re-run scan</button></p>
+      </div>
+      <p id="answer" class="answer"></p>
+
+      <ul class="legend">
+        <li><i class="swatch green"></i>Stable · below {{ '%.2f'|format(green_max) }}</li>
+        <li><i class="swatch yellow"></i>Shaky · {{ '%.2f'|format(green_max) }}–{{ '%.2f'|format(yellow_max) }}</li>
+        <li><i class="swatch red"></i>Contradicted · {{ '%.2f'|format(yellow_max) }} and up</li>
+        <li><i class="swatch unverified"></i>Unverified · no extra answer backs it up</li>
+      </ul>
+
+      <h2>Why each sentence scored that way</h2>
+      <p class="hint">Open a sentence to see how each of the extra answers relates to it.</p>
+      <div id="details"></div>
+    </section>
+
+    <section class="panel how">
+      <h2>How the scan works</h2>
+      <ol>
+        <li>The model answers once at temperature 0. This is the answer you see.</li>
+        <li>It answers the same question {{ n_samples }} more times at temperature 1, where it is free to vary.</li>
+        <li>The main answer is split into sentences.</li>
+        <li>A DeBERTa NLI model checks every sentence against every extra answer: <em>supports</em>,
+            <em>contradicts</em>, or <em>unrelated</em>.</li>
+        <li>A sentence the extra answers often contradict gets a high suspicion score
+            (metric: <code>{{ metric }}</code>). The worst sentence sets the verdict.</li>
+      </ol>
+      <p class="note">
+        When a model knows a fact, it tends to repeat it. When it makes something up, the story often
+        changes between answers. But a model can also repeat the same mistake every time, and that
+        still shows green. Zoryx flags disagreement, not ground truth.
+      </p>
+    </section>
+  </main>
+
+  <template id="claim-tpl">
+    <details class="claim">
+      <summary>
+        <span class="pill"></span>
+        <span class="claim-score"></span>
+        <span class="claim-text"></span>
+      </summary>
+      <div class="claim-body">
+        <div class="stack" role="img"></div>
+        <p class="counts"></p>
+        <ol class="evidence"></ol>
+      </div>
+    </details>
+  </template>
+
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>

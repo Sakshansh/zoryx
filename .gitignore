@@ -1,0 +1,12 @@
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+cache.json
+results.csv
+eval_chart.png
+.idea/
+.vscode/
+xray_update/
+xray_update.zip
+*.tmp
